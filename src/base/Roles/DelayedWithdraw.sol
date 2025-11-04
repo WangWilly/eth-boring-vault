@@ -47,6 +47,7 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
      * @param maturity The time at which the withdrawal can be completed.
      * @param shares The number of shares that are requested to be withdrawn.
      * @param exchangeRateAtTimeOfRequest The exchange rate at the time of the request.
+     * @param nonce The unique identifier for this withdrawal request.
      */
     struct WithdrawRequest {
         bool allowThirdPartyToComplete;
@@ -54,6 +55,7 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
         uint40 maturity;
         uint96 shares;
         uint96 exchangeRateAtTimeOfRequest;
+        uint256 nonce;
     }
 
     // ========================================= CONSTANTS =========================================
@@ -101,6 +103,11 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
      */
     mapping(address => mapping(ERC20 => WithdrawRequest)) public withdrawRequests;
 
+    /**
+     * @notice The current withdraw nonce, incremented for each withdrawal request.
+     */
+    uint256 public withdrawNonce;
+
     //============================== ERRORS ===============================
 
     error DelayedWithdraw__WithdrawFeeTooHigh();
@@ -119,9 +126,9 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
 
     //============================== EVENTS ===============================
 
-    event WithdrawRequested(address indexed account, ERC20 indexed asset, uint96 shares, uint40 maturity);
-    event WithdrawCancelled(address indexed account, ERC20 indexed asset, uint96 shares);
-    event WithdrawCompleted(address indexed account, ERC20 indexed asset, uint256 shares, uint256 assets);
+    event WithdrawRequested(address indexed account, ERC20 indexed asset, uint96 shares, uint40 maturity, uint256 nonce);
+    event WithdrawCancelled(address indexed account, ERC20 indexed asset, uint96 shares, uint256 nonce);
+    event WithdrawCompleted(address indexed account, ERC20 indexed asset, uint256 shares, uint256 assets, uint256 nonce);
     event FeeAddressSet(address newFeeAddress);
     event SetupWithdrawalsInAsset(address indexed asset, uint64 withdrawDelay, uint16 withdrawFee, uint16 maxLoss);
     event WithdrawDelayUpdated(address indexed asset, uint32 newWithdrawDelay);
@@ -378,8 +385,15 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
         req.exchangeRateAtTimeOfRequest = uint96(accountant.getRateInQuoteSafe(asset));
         req.maxLoss = maxLoss;
         req.allowThirdPartyToComplete = allowThirdPartyToComplete;
+        
+        // Each requestWithdraw call gets a new nonce, even when aggregating
+        // This allows backends to track all deposit events separately
+        withdrawNonce++;
+        uint256 currentNonce = withdrawNonce;
+        // Store the latest nonce on the aggregated request for cancel/complete correlation
+        req.nonce = currentNonce;
 
-        emit WithdrawRequested(msg.sender, asset, shares, maturity);
+        emit WithdrawRequested(msg.sender, asset, shares, maturity, currentNonce);
     }
 
     /**
@@ -444,12 +458,14 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
 
         WithdrawRequest storage req = withdrawRequests[account][asset];
         uint96 shares = req.shares;
+        uint256 nonce = req.nonce;
         if (shares == 0) revert DelayedWithdraw__NoSharesToWithdraw();
         withdrawAsset.outstandingShares -= shares;
         req.shares = 0;
+        req.nonce = 0; // Reset nonce when cancelling
         boringVault.safeTransfer(account, shares);
 
-        emit WithdrawCancelled(account, asset, shares);
+        emit WithdrawCancelled(account, asset, shares, nonce);
     }
 
     /**
@@ -498,7 +514,9 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
         // Calculate assets out.
         assetsOut = shares.mulDivDown(minRate, ONE_SHARE);
 
+        uint256 nonce = req.nonce;
         req.shares = 0;
+        req.nonce = 0; // Reset nonce when completing
 
         if (pullFundsFromVault) {
             // Burn shares and transfer assets to user.
@@ -510,6 +528,6 @@ contract DelayedWithdraw is Auth, ReentrancyGuard, IPausable {
             asset.safeTransfer(account, assetsOut);
         }
 
-        emit WithdrawCompleted(account, asset, shares, assetsOut);
+        emit WithdrawCompleted(account, asset, shares, assetsOut, nonce);
     }
 }
