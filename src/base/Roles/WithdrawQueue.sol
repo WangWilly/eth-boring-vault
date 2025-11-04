@@ -394,12 +394,16 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
         req.maxLoss = maxLoss;
         req.allowThirdPartyToComplete = allowThirdPartyToComplete;
         
-        // Each requestWithdraw call gets a new nonce, even when aggregating
-        // This allows backends to track all deposit events separately
-        withdrawNonce++;
-        uint256 currentNonce = withdrawNonce;
-        // Store the latest nonce on the aggregated request for cancel/complete correlation
-        req.nonce = currentNonce;
+        // Assign nonce only for the very first withdrawal request
+        // Subsequent requests (aggregation) keep the same original nonce
+        uint256 currentNonce = req.nonce;
+        if (currentNonce == 0) {
+            // First request - assign new nonce
+            withdrawNonce++;
+            currentNonce = withdrawNonce;
+            req.nonce = currentNonce;
+        }
+        // Else: Keep the original nonce from first request
 
         emit WithdrawRequested(msg.sender, asset, shares, maturity, currentNonce);
     }
