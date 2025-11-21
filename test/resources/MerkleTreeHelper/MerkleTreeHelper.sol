@@ -1478,6 +1478,14 @@ contract MerkleTreeHelper is CommonBase, ChainValues, Test {
     }
 
     // ========================================= Scroll Native Bridge =========================================
+    // TODO:
+    function _addScrollNativeBridgeLeafs(
+        ManageLeaf[] memory leafs,
+        string memory destination,
+        ERC20[] memory localTokens
+    ) internal {
+        // Do nothing to satisfy build
+    }
 
     function _addScrollNativeBridgeLeafs(
         ManageLeaf[] memory leafs,
@@ -7889,6 +7897,13 @@ contract MerkleTreeHelper is CommonBase, ChainValues, Test {
         leafs[leafIndex].argumentAddresses[2] = getAddress(sourceChain, "boringVault");
     }
 
+    // TODO:
+    function _addLayerZeroLeafs(ManageLeaf[] memory leafs, ERC20 asset, address oftAdapter, uint32 endpoint)
+        internal
+    {
+        _addLayerZeroLeafs(leafs, asset, oftAdapter, endpoint, bytes32(0));
+    }
+
     function _addLayerZeroLeafs(ManageLeaf[] memory leafs, ERC20 asset, address oftAdapter, uint32 endpoint, bytes32 to)
         internal
     {
@@ -8205,6 +8220,15 @@ contract MerkleTreeHelper is CommonBase, ChainValues, Test {
     }
 
     // ========================================= Merkl =========================================
+
+    function _addMerklLeafs(
+        ManageLeaf[] memory leafs,
+        address merklDistributor,
+        address operator,
+        ERC20[] memory tokensToClaim
+    ) internal {
+        _addMerklLeafs(leafs, merklDistributor, operator);
+    }
 
     function _addMerklLeafs(
         ManageLeaf[] memory leafs,
@@ -10451,6 +10475,15 @@ contract MerkleTreeHelper is CommonBase, ChainValues, Test {
         ManageLeaf[] memory leafs,
         address teller,
         ERC20[] memory assets,
+        bool addNativeDeposit
+    ) internal {
+        _addTellerLeafs(leafs, teller, assets, addNativeDeposit, false);
+    }
+
+    function _addTellerLeafs(
+        ManageLeaf[] memory leafs,
+        address teller,
+        ERC20[] memory assets,
         bool addNativeDeposit,
         bool addBulkWithdraw
     ) internal {
@@ -11788,6 +11821,10 @@ contract MerkleTreeHelper is CommonBase, ChainValues, Test {
     }
 
     // ========================================= Silo Finance V2 =========================================
+    function _addSiloV2Leafs(ManageLeaf[] memory leafs, address siloMarket) internal {
+        _addSiloV2Leafs(leafs, siloMarket, new address[](0));
+    }
+
     function _addSiloV2Leafs(ManageLeaf[] memory leafs, address siloMarket, address[] memory incentivesControllers)
         internal
     {

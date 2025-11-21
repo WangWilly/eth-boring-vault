@@ -169,7 +169,8 @@ contract ArcticArchitectureLens {
             withdrawAsset.withdrawFee,
             withdrawAsset.maxLoss
         ) = delayedWithdraw.withdrawAssets(asset);
-        (req.allowThirdPartyToComplete, req.maxLoss, req.maturity, req.shares, req.exchangeRateAtTimeOfRequest) =
+        // TODO:
+        (req.allowThirdPartyToComplete, req.maxLoss, req.maturity, req.shares, req.exchangeRateAtTimeOfRequest, req.nonce) =
             delayedWithdraw.withdrawRequests(account, asset);
     }
 

@@ -52,6 +52,7 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
      * @param maturity The time at which the withdrawal can be completed.
      * @param shares The number of shares that are requested to be withdrawn.
      * @param exchangeRateAtTimeOfRequest The exchange rate at the time of the request.
+     * @param nonce The unique identifier for this withdrawal request.
      */
     struct WithdrawRequest {
         bool allowThirdPartyToComplete;
@@ -59,6 +60,7 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
         uint40 maturity;
         uint96 shares;
         uint96 exchangeRateAtTimeOfRequest;
+        uint256 nonce;
     }
 
     // ========================================= CONSTANTS =========================================
@@ -106,7 +108,10 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
      */
     mapping(address => mapping(ERC20 => WithdrawRequest)) public withdrawRequests;
 
-    uint256 public withdrawNonce; // TODO implement
+    /**
+     * @notice The current withdraw nonce, incremented for each withdrawal request.
+     */
+    uint256 public withdrawNonce;
 
     //============================== ERRORS ===============================
 
@@ -125,10 +130,10 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
     error WithdrawQueue__CannotWithdrawBoringToken();
 
     //============================== EVENTS ===============================
-    // TODO add nonce
-    event WithdrawRequested(address indexed account, ERC20 indexed asset, uint96 shares, uint40 maturity);
-    event WithdrawCancelled(address indexed account, ERC20 indexed asset, uint96 shares);
-    event WithdrawCompleted(address indexed account, ERC20 indexed asset, uint256 shares, uint256 assets);
+    
+    event WithdrawRequested(address indexed account, ERC20 indexed asset, uint96 shares, uint40 maturity, uint256 nonce);
+    event WithdrawCancelled(address indexed account, ERC20 indexed asset, uint96 shares, uint256 nonce);
+    event WithdrawCompleted(address indexed account, ERC20 indexed asset, uint256 shares, uint256 assets, uint256 nonce);
     event FeeAddressSet(address newFeeAddress);
     event SetupWithdrawalsInAsset(address indexed asset, uint64 withdrawDelay, uint16 withdrawFee, uint16 maxLoss);
     event WithdrawDelayUpdated(address indexed asset, uint32 newWithdrawDelay);
@@ -388,8 +393,19 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
         req.exchangeRateAtTimeOfRequest = uint96(accountant.getRateInQuoteSafe(asset));
         req.maxLoss = maxLoss;
         req.allowThirdPartyToComplete = allowThirdPartyToComplete;
+        
+        // Assign nonce only for the very first withdrawal request
+        // Subsequent requests (aggregation) keep the same original nonce
+        uint256 currentNonce = req.nonce;
+        if (currentNonce == 0) {
+            // First request - assign new nonce
+            withdrawNonce++;
+            currentNonce = withdrawNonce;
+            req.nonce = currentNonce;
+        }
+        // Else: Keep the original nonce from first request
 
-        emit WithdrawRequested(msg.sender, asset, shares, maturity);
+        emit WithdrawRequested(msg.sender, asset, shares, maturity, currentNonce);
     }
 
     /**
@@ -453,7 +469,8 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
                 maxLoss: request.maxLoss,
                 maturity: request.maturity,
                 shares: request.shares,
-                exchangeRateAtTimeOfRequest: request.exchangeRateAtTimeOfRequest
+                exchangeRateAtTimeOfRequest: request.exchangeRateAtTimeOfRequest,
+                nonce: request.nonce
             });
         }
     }
@@ -469,12 +486,14 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
 
         WithdrawRequest storage req = withdrawRequests[account][asset];
         uint96 shares = req.shares;
+        uint256 nonce = req.nonce;
         if (shares == 0) revert WithdrawQueue__NoSharesToWithdraw();
         withdrawAsset.outstandingShares -= shares;
         req.shares = 0;
+        req.nonce = 0; // Reset nonce when cancelling
         boringVault.safeTransfer(account, shares);
 
-        emit WithdrawCancelled(account, asset, shares);
+        emit WithdrawCancelled(account, asset, shares, nonce);
     }
 
     /**
@@ -532,7 +551,9 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
             totalAssets = assetsToUser;
         }
 
+        uint256 nonce = req.nonce;
         req.shares = 0;
+        req.nonce = 0; // Reset nonce when completing
 
         if (pullFundsFromVault) {
             // Burn shares and withdraw assets.
@@ -553,6 +574,6 @@ contract WithdrawQueue is Auth, ReentrancyGuard, IPausable {
             asset.safeTransfer(feeAddress, totalAssets - assetsToUser);
         }
 
-        emit WithdrawCompleted(account, asset, shares, assetsToUser);
+        emit WithdrawCompleted(account, asset, shares, assetsToUser, nonce);
     }
 }

@@ -1,81 +1,268 @@
+# Boring Vault
+
+A simplified version of the Boring Vault ecosystem. This project implements a secure and flexible vault architecture.
+
+## 🧠 How It Works
+
+The Boring Vault architecture separates concerns into distinct contracts to ensure security, flexibility, and efficiency.
+
+### Architecture Diagram
+
+```mermaid
+graph TB
+    subgraph "Users"
+        User["👤 User"]
+        Strategist["🎯 Strategist"]
+    end
+
+    subgraph "Core Contracts"
+        Vault["🏦 BoringVault<br/>(Asset Storage)"]
+        Teller["💱 Teller<br/>(Deposit/Withdraw)"]
+        Manager["⚙️ Manager<br/>(Strategy Execution)"]
+        Accountant["📊 Accountant<br/>(Exchange Rate)"]
+        RolesAuth["🛡️ RolesAuthority<br/>(Permissions)"]
+    end
+
+    subgraph "External"
+        DeFi["🔗 DeFi Protocols<br/>(Uniswap, Aave, etc.)"]
+        Oracle["📡 Off-Chain Oracles<br/>(Price Feeds)"]
+    end
+
+    %% DEPOSIT FLOW (Green)
+    User -->|"🟢 D1: deposit(asset, amount)"| Teller
+    Teller -->|"🟢 D2: getRateInQuoteSafe()"| Accountant
+    Accountant -->|"🟢 D3: exchange rate"| Teller
+    Teller -->|"🟢 D4: check MINTER_ROLE"| RolesAuth
+    Teller -->|"🟢 D5: enter() mints shares"| Vault
+
+    %% WITHDRAWAL FLOW (Blue)
+    User -.->|"🔵 W1: withdraw(shares)"| Teller
+    Teller -.->|"🔵 W2: getRateInQuoteSafe()"| Accountant
+    Accountant -.->|"🔵 W3: exchange rate"| Teller
+    Teller -.->|"🔵 W4: check BURNER_ROLE"| RolesAuth
+    Teller -.->|"🔵 W5: exit() burns shares"| Vault
+
+    %% STRATEGY EXECUTION FLOW (Red)
+    Strategist ==>|"🔴 S1: manageVault(target, proof)"| Manager
+    Manager ==>|"🔴 S2: verify Merkle proof"| Manager
+    Manager ==>|"🔴 S3: check MANAGER_ROLE"| RolesAuth
+    Manager ==>|"🔴 S4: manage(target, data)"| Vault
+    Vault ==>|"🔴 S5: execute external call"| DeFi
+
+    %% ORACLE UPDATES (Purple)
+    Oracle -.->|"📡 price feeds"| Accountant
+
+    %% Styling
+    classDef userClass fill:#e1f5ff,stroke:#0288d1,stroke-width:2px
+    classDef coreClass fill:#fff3e0,stroke:#f57c00,stroke-width:2px
+    classDef externalClass fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
+    classDef securityClass fill:#ffebee,stroke:#c62828,stroke-width:3px
+
+    class User,Strategist userClass
+    class Vault,Teller,Manager,Accountant coreClass
+    class DeFi,Oracle externalClass
+    class RolesAuth securityClass
 ```
-              _____       ______        _____                       _.====.._
-             /  ___|     |___  /       /  ___|                    ,:._       ~-_
-             \ `--.  ___    / /__ _ __ \ `--.  ___  __ _ ___          `\        ~-_
-              `--. \/ _ \  / / _ \ '_ \ `--. \/ _ \/ _` / __|           |          `.
-             /\__/ /  __/./ /  __/ | | /\__/ /  __/ (_| \__ \         ,/             ~-_
-.,_,.='``'-.,\____/ \___|\_/ \___|_| |_\____/ \___|\__,_|___/-..__..-''                 ~~--
-```
 
-# Boring Vault Architecture
+**Flow Legend:**
 
-Boring Vaults are flexible vault contracts that allow for intricate strategies, secured by both onchain and offchain mechanisms.
+- 🟢 **Deposit Flow** (solid green arrows): User deposits assets and receives shares
+- 🔵 **Withdrawal Flow** (dotted blue arrows): User burns shares and receives assets
+- 🔴 **Strategy Execution Flow** (thick red arrows): Strategist executes vault strategies
 
-The BoringVault architecture is made up of:
+### Core Components
 
-- **BoringVault**: A barebones vault contract that outsources complex functionality to external contracts.
-- **Manager**: Limits the possible strategies BoringVaults can use, without large gas overheads, or unnecessary risk.
-- **Teller**: Facilitates user deposits and withdraws in/out of the BoringVault.
-- **Accountant**: Provides a safe share price for Teller interactions via offchain oracles.
+1.  **BoringVault (The Safe)**
 
-## Arctic Architecture
+    - **Role**: The central container that holds all assets.
+    - **Function**: It is a minimal contract designed to be as simple as possible to reduce attack vectors. It does not contain complex logic; instead, it delegates authority to other components.
+    - **Key Feature**: It allows "managers" to perform arbitrary calls to external protocols (like swapping tokens or staking), but only if those calls are pre-approved.
 
-The Arctic Architecture implements a unique Manger, Teller, and Accountant.
+2.  **Teller (The Cashier)**
 
-### ManagerWithMerkleVerification
+    - **Role**: The user-facing interface for deposits and withdrawals.
+    - **Function**: Users interact with the Teller to deposit assets into the Vault and receive share tokens (representing their ownership). When withdrawing, the Teller burns the share tokens and returns the assets.
+    - **Key Feature**: It supports multiple assets and handles the minting/burning of Vault shares.
 
-This Manager restricts the strategies that BoringVaults can employ by storing all possible actions in a [merkle tree](https://en.wikipedia.org/wiki/Merkle_tree). Each leaf of the merkle tree contains:
+3.  **Manager (The Strategist)**
 
-- `DecoderAndSanitizer` address, a contract used to extract sensitive function arguments from the calldata to `Target`
-- `Target` address, the address the call is made to
-- `ValueNonZero`, a bool indicating whether or not the BoringVault can transfer native ETH to the `Target`
-- `Selector`, the bytes4 function selector on the `Target`
-- `PackedAddressArguments`, a bytes value containing all sensitive function arguments found by the `DecoderAndSanitizer`
+    - **Role**: The brain that executes strategies.
+    - **Function**: The Manager holds the logic for what the Vault _can_ do. It uses a **Merkle Tree** to verify that every transaction it proposes (e.g., "Swap A for B on Uniswap") is explicitly allowed.
+    - **Key Feature**: This "Merkle Verification" ensures that even if the Manager key is compromised, an attacker can only execute pre-approved, safe transactions, preventing them from draining the Vault.
 
-Each leaf allows the BoringVault to make an explicit action. Using this setup the merkle tree can be used to restrict:
+4.  **Accountant (The Auditor)**
 
-1. What contracts the BoringVault can interact with.
-2. What functions on those contracts the BoringVault can call.
-3. What sensitive arguments can be passed into those functions.
-4. Whether or not the BoringVault can transfer ETH with those function calls.
+    - **Role**: The source of truth for value.
+    - **Function**: It calculates the exchange rate (Share Price) of the Vault. It tracks the total value of assets held by the Vault and divides it by the total supply of shares.
+    - **Key Feature**: It uses off-chain rate providers and on-chain validation to prevent price manipulation attacks (like flash loan attacks).
 
-This Manager also supports a unique merkle tree per strategist, which offers a ton of flexibility and improvements in the future. For instance the main strategist can have access to a large merkle tree, but a strategist account intended to only exit certain positions based off market conditions would have a much smaller merkle tree that only allowed them to perform their job.
+5.  **RolesAuthority (The Guard)**
+    - **Role**: The permission management system.
+    - **Function**: It sits on top of the Vault and strictly defines which contracts can call which functions.
+    - **Key Feature**: For example, it ensures that only the **Teller** can mint/burn shares and only the **Manager** can manage assets.
 
-### TellerWithMultiAssetSupport
+### Interaction Flow
 
-This Teller allows users to enter/exit the BoringVault with a broader set of assets, additionally it only supports permissioned withdraws, and it allows permissioned accounts to refund deposits within a certain time period. These features allow users to only interact with the asset they choose, but also offer a ton of protection for the BoringVault.
+#### 1. Deposit Flow
 
-When DeFi products allow users to deposit and withdraw multiple different assets, it is a double edged sword, on the one hand users can choose exactly what they want in and out in order to reduce transactions and simplify their account management, but on the other hand it opens up a lot of MEV opportunities that only harm the users in the product because MEV bots will treat the product as a swapping pool, and arbitrage it. This Teller allows users this freedom of choice but substantially mitigates the MEV opportunities using the following:
+**a. User Initiates Deposit**
 
-1. After deposits all of the depositors shares are locked to their account for the `shareLockPeriod`, which makes flashloan arbitrages impossible.
-2. During this period permissioned accounts have the ability to refund the deposit, which will completely reverse any state changes.
-3. Withdraws are permissioned using an `AtomicQueue` which is convenient for users as they submit one transaction, then their money automatically shows up in their account in the next few days, however inconvenient for arbitragers as they can not control when their withdraw goes through.
+- User calls `deposit(asset, amount, minimumMint)` on the **Teller** contract.
+- The Teller accepts deposits in multiple approved assets (e.g., WBNB, USDT).
 
-This Teller was designed to take all the good things about multiple deposit assets, but remove the MEV opportunities so that users are not taken advantage of.
+**b. Exchange Rate Calculation**
 
-### AccountantWithRateProviders
+- The **Teller** queries the **Accountant** via `getRateInQuoteSafe(asset)` to get the current share price.
+- The **Accountant** uses off-chain price feeds and applies rate-limiting logic to prevent manipulation:
+  - Exchange rate changes are bounded (max % change per update).
+  - Updates are time-gated (minimum delay between updates).
+- The rate determines how many **Vault shares** the user receives for their deposited assets.
 
-This Accountant provides the exchange rate information needed by the Teller to accept multiple deposit assets, and is designed to be manipulation resitant using the following:
+**c. Permission Check**
 
-1. The share exchange rate is calculated offchain, because it is possible for attackers to manipulate onchain data sources.
-2. Exchange rates written on chain are rate limited, and bound limited.
-   1. _Rate Limiting_: Exchange rates can only be updated so often.
-   2. _Bound Limiting_: Exchange rates must fall within a certain bound created using the previous exchange rate on chain.
-   3. These two restrictions greatly limit how fast the exchange rate can change, and if either of them are violated, the Accountant enters a `paused` state which stops all BoringVault deposits and withdraws, and new exchange rate updates, until permissioned accounts unpause it.
+- The **RolesAuthority** verifies that the **Teller** has the `MINTER_ROLE` permission on the **BoringVault**.
+- This check happens automatically when the Teller calls `enter()` on the Vault.
 
-## Audits
+**d. Asset Transfer & Share Minting**
 
-All audits are stored in the [audit](./audit/) folder.
+- The **Teller** transfers the user's assets to the **BoringVault** using `safeTransferFrom()`.
+- The **Teller** calls `enter(from, asset, amount, to, shares)` on the **BoringVault**.
+  - The Vault mints ERC20 shares to the user's address.
+  - Shares are initially locked for a `shareLockPeriod` to prevent flash loan attacks.
 
-## Documentation
+**e. Reentrancy Protection**
 
-For more detailed information, please refer to the [documentation](https://docs.veda.tech).
+- The **Teller** uses `ReentrancyGuard` to prevent attacks during the deposit process.
 
-## Development
+---
 
-In order to run the tests make sure the following is done.
+#### 2. Strategy Execution Flow
 
-1. Foundry is [installed](https://book.getfoundry.sh/getting-started/installation)
-2. Copy `sample.env`, rename the copy to `.env`, and update all RPCs.
-3. Run `forge install`
-4. Run `forge test`
+**a. Strategist Proposes Action**
+
+- A strategist (e.g., bot or multisig) calls `manageVaultWithMerkleVerification()` on the **Manager** contract.
+- The call includes:
+  - `target`: The external protocol contract (e.g., Uniswap Router).
+  - `data`: The encoded function call (e.g., `swap(tokenA, tokenB, amount)`).
+  - `value`: ETH to send (if needed).
+  - `proof`: A Merkle proof showing this action is allowed.
+
+**b. Merkle Tree Verification**
+
+- The **Manager** verifies the proof against the stored Merkle root.
+- The Merkle tree leaf contains:
+  - Target contract address.
+  - Function selector (e.g., `0x12345678` for `swap()`).
+  - Allowed argument addresses (e.g., which tokens can be swapped).
+  - Whether native ETH transfers are allowed.
+- If the proof is invalid or the action isn't in the tree, the transaction **reverts**.
+
+**c. Argument Sanitization**
+
+- The **Manager** calls a `DecoderAndSanitizer` contract to extract and validate sensitive arguments from the calldata.
+- For example, it checks that the `to` address in a swap is the **BoringVault** itself (preventing fund theft).
+
+**d. Permission Check**
+
+- The **RolesAuthority** verifies that the **Manager** has the `MANAGER_ROLE` on the **BoringVault**.
+- Only authorized Managers can call `manage()` on the Vault.
+
+**e. Execution**
+
+- The **Manager** calls `manage(target, data, value)` on the **BoringVault**.
+- The **BoringVault** executes the low-level call to the external protocol:
+  ```solidity
+  (bool success, ) = target.call{value: value}(data);
+  require(success, "Call failed");
+  ```
+- If the call fails, the entire transaction reverts (no partial execution).
+
+**f. Security Guarantees**
+
+- Even if the Manager's private key is compromised, an attacker can **only** execute pre-approved actions.
+- The Merkle tree acts as a whitelist, limiting potential damage.
+
+---
+
+#### 3. Withdrawal Flow
+
+**a. User Initiates Withdrawal**
+
+- User calls `withdraw(asset, shares, minimumAssets)` on the **Teller**.
+- This is typically a **permissioned** operation (requires being added to an `AtomicQueue` by admins).
+
+**b. Share Lock Check**
+
+- The **Teller** verifies that the user's shares are no longer locked (past the `shareLockPeriod` from deposit).
+- If locked, the transaction reverts.
+
+**c. Exchange Rate Calculation**
+
+- Similar to deposits, the **Teller** queries the **Accountant** for the current exchange rate.
+- The rate determines how many `assets` the user receives for burning their `shares`.
+
+**d. Permission Check**
+
+- The **RolesAuthority** verifies that the **Teller** has the `BURNER_ROLE` on the **BoringVault**.
+
+**e. Share Burning & Asset Transfer**
+
+- The **Teller** calls `exit(to, asset, amount, from, shares)` on the **BoringVault**.
+  - The Vault burns the user's shares.
+  - The Vault transfers the corresponding assets to the user.
+
+**f. Slippage Protection**
+
+- The user specifies `minimumAssets` in their withdrawal request.
+- If the exchange rate has moved unfavorably and they would receive less than `minimumAssets`, the transaction reverts.
+
+---
+
+### Security Model Summary
+
+| Layer                      | Protection Mechanism                                                         |
+| :------------------------- | :--------------------------------------------------------------------------- |
+| **Vault**                  | Minimal logic, delegates all complex operations to external contracts.       |
+| **RolesAuthority**         | Enforces strict permissions (only Teller mints/burns, only Manager manages). |
+| **Manager Merkle Tree**    | Whitelists allowed actions; even compromised keys can't drain funds.         |
+| **Accountant Rate Limits** | Prevents price manipulation by bounding rate changes.                        |
+| **Teller Share Locks**     | Prevents flash loan attacks by locking shares after deposit.                 |
+| **Reentrancy Guards**      | Protects against reentrancy attacks during deposits/withdrawals.             |
+
+## 📂 Project Structure
+
+- **`src/`**: Smart contract source code.
+  - **`base/`**: Core contracts (Vault, Teller, Manager, Accountant).
+  - **`helper/`**: Utility contracts and libraries.
+- **`script/`**: Deployment and interaction scripts.
+  - `DeployBSCTestnet.s.sol`: The main deployment script for BSC Testnet.
+- **`test/`**: Foundry tests.
+
+## 🛠️ Getting Started
+
+### Prerequisites
+
+- [Foundry](https://book.getfoundry.sh/getting-started/installation)
+
+### Setup
+
+1. Clone the repository.
+2. Copy `sample.env` to `.env` and add your `BNB_RPC_URL` and `PRIVATE_KEY`.
+3. Run `forge install` to install dependencies.
+
+### Build & Test
+
+- Build: `forge build`
+- Test: `forge test`
+
+## 🚀 BSC Testnet Deployment
+
+The following contracts have been deployed to the BSC Testnet:
+
+| Contract           | Address                                      | Description                                |
+| :----------------- | :------------------------------------------- | :----------------------------------------- |
+| **BoringVault**    | `0xeebb46690ef2a4ba66f89ddf410d0a60591ecc98` | The core vault contract holding assets.    |
+| **Accountant**     | `0xc8bf980403f072356c9a76f42b9b4e8c0fd09d7d` | Handles exchange rates and fees.           |
+| **Teller**         | `0x70e451d45db023a996c30ca9b84d4c5d3a8fadae` | Manages user deposits and withdrawals.     |
+| **Manager**        | `0x6c6a57f281cc8429213adcaeee81a9658412cc72` | Manages vault strategies via Merkle trees. |
+| **RolesAuthority** | `0x9a7e999c340f7ee986ff5e60a99d38b23ffa9897` | Controls permissions and roles.            |
